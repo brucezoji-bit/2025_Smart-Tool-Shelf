@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Tool Shelf Dashboard</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 20px; background-color: #f4f4f9; }
+        .container { max-width: 950px; margin: 0 auto; }
+        .box { background: white; padding: 20px; margin-bottom: 20px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        h1, h3 { color: #2d3436; margin-top: 0; }
+        
+        /* 狀態文字 Badge */
+        .status-badge { padding: 5px 12px; border-radius: 15px; font-weight: bold; font-size: 0.85em; display: inline-block; width: 80px; text-align: center;}
+        .badge-green { background-color: #e6fffa; color: #00b894; border: 1px solid #00b894; }
+        .badge-red { background-color: #ffe6e6; color: #d63031; border: 1px solid #d63031; }
+        .badge-orange { background-color: #fff3cd; color: #e1b12c; border: 1px solid #e1b12c; }
+        .badge-grey { background-color: #dfe6e9; color: #636e72; border: 1px solid #b2bec3; } /* Waiting 狀態 */
+
+        /* 擬真 LED 燈號樣式 */
+        .led-bulb {
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            display: inline-block;
+            vertical-align: middle;
+            border: 1px solid rgba(0,0,0,0.1);
+        }
+        .led-red { 
+            background-color: #ff4d4d; 
+            box-shadow: 0 0 8px #ff4d4d; /* 發光效果 */
+        }
+        .led-green { 
+            background-color: #2ed573; 
+            box-shadow: 0 0 8px #2ed573; /* 發光效果 */
+        }
+        .led-grey {
+            background-color: #b2bec3; /* 滅燈/離線灰色 */
+            box-shadow: inset 1px 1px 3px rgba(0,0,0,0.2); /* 內陰影，無發光 */
+        }
+
+        /* 重量樣式 */
+        .weight-normal { color: #2d3436; font-weight: bold; }
+        .weight-zero { color: #b2bec3; font-weight: normal; } /* 重量為 0 時變淡 */
+
+        /* 時間戳記樣式 */
+        .last-update { font-size: 0.85rem; color: #636e72; margin-left: 15px; font-weight: normal; }
+
+        /* 表格樣式 */
+        table { border-collapse: collapse; width: 100%; margin-top: 10px; }
+        th, td { padding: 12px; text-align: left; border-bottom: 1px solid #ddd; vertical-align: middle; }
+        th { background-color: #f8f9fa; font-weight: 600; color: #636e72; }
+        tr:hover { background-color: #f1f1f1; }
+
+        /* 輸入框與按鈕 */
+        .header-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;}
+        .title-row { display: flex; align-items: baseline; }
+        input[type="text"] { padding: 8px; width: 220px; border: 1px solid #ccc; border-radius: 4px; }
+        .btn { padding: 8px 16px; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; text-decoration: none; color: white; transition: 0.2s;}
+        .btn-primary { background-color: #0984e3; }
+        .btn-success { background-color: #00b894; }
+        .btn:hover { opacity: 0.9; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="box header-row">
+        <h1>🏭 Smart Tool Shelf System</h1>
+        <div>
+            <input type="text" id="serverIp" value="http://172.20.10.3:5000">
+            <button class="btn btn-primary" onclick="startSync()">🔌 Connect & Sync</button>
+        </div>
+    </div>
+
+    <div class="box">
+        <div class="title-row">
+            <h3>📊 Real-time Dashboard</h3>
+            <span id="lastUpdate" class="last-update"></span>
+        </div>
+        
+        <table>
+            <thead>
+                <tr>
+                    <th width="10%">Slot</th>
+                    <th width="30%">Tool Name</th>
+                    <th width="10%" style="text-align:center;">Shelf LED</th> 
+                    <th width="15%">Status</th>
+                    <th width="15%">Weight (kg)</th>
+                    <th width="10%">Authorized</th>
+                    <th width="10%">Alerts</th>
+                </tr>
+            </thead>
+            <tbody id="dashboard-body">
+                <tr><td colspan="7" style="text-align:center; color:#999;">Waiting for connection...</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <div class="box">
+        <div class="header-row">
+            <h3>📜 Activity Log</h3>
+            <a href="#" id="downloadBtn" class="btn btn-success" target="_blank">📥 Export CSV</a>
+        </div>
+        <table id="history-table">
+            <thead>
+                <tr>
+                    <th width="25%">Time</th>
+                    <th width="10%">Slot</th>
+                    <th width="15%">Authorized</th>
+                    <th width="50%">Action</th>
+                </tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    let syncInterval1, syncInterval2;
+
+    function startSync() {
+        // 若你在本地端測試，建議改成 localhost，或保持原本 IP
+        const baseUrl = document.getElementById('serverIp').value;
+        const btn = document.querySelector('.btn-primary');
+        const updateSpan = document.getElementById('lastUpdate');
+        
+        // UI 回饋
+        btn.innerText = "Connecting...";
+        document.getElementById('downloadBtn').href = `${baseUrl}/api/export`;
+
+        if (syncInterval1) clearInterval(syncInterval1);
+        if (syncInterval2) clearInterval(syncInterval2);
+
+        // 啟動後改文字
+        setTimeout(() => { btn.innerText = "⚡ Synced (Live)"; }, 500);
+
+        // 1. 抓取儀表板 (Dashboard) - 每 1 秒
+        syncInterval1 = setInterval(() => {
+            fetch(`${baseUrl}/api/dashboard`)
+                .then(response => response.json())
+                .then(data => {
+                    const tbody = document.getElementById('dashboard-body');
+                    let html = '';
+                    
+                    // 更新時間戳記
+                    let now = new Date();
+                    updateSpan.innerText = `Last updated: ${now.toLocaleTimeString()}`;
+
+                    data.forEach(tool => {
+                        // 1. 狀態文字顏色邏輯
+                        let badgeClass = 'badge-green';
+                        if (tool.display_status === 'Borrowed') badgeClass = 'badge-red';
+                        else if (tool.display_status === 'Overdue') badgeClass = 'badge-orange';
+                        else if (tool.display_status === 'Waiting...') badgeClass = 'badge-grey';
+
+                        // 2. LED 燈號邏輯 (含灰色)
+                        let ledClass = 'led-green';
+                        if (tool.led_color === 'red') ledClass = 'led-red';
+                        else if (tool.led_color === 'grey') ledClass = 'led-grey';
+
+                        // 3. 重量文字顏色邏輯 (0kg 變灰)
+                        let weightClass = (tool.weight <= 0.001) ? 'weight-zero' : 'weight-normal';
+
+                        // 4. 警示文字
+                        let alerts = '';
+                        if (tool.alert_overdue) alerts += '🔥 Overdue<br>';
+                        if (tool.alert_maintenance) alerts += '🔧 Check Tool';
+
+                        html += `
+                            <tr>
+                                <td><strong>#${tool.slot_id}</strong></td>
+                                <td>${tool.name}</td>
+                                <td style="text-align:center;">
+                                    <div class="led-bulb ${ledClass}" title="LED: ${tool.led_color}"></div>
+                                </td>
+                                <td><span class="status-badge ${badgeClass}">${tool.display_status}</span></td>
+                                <td class="${weightClass}">${tool.weight.toFixed(2)}</td>
+                                <td>${tool.authorized_status}</td>
+                                <td style="color:#d63031; font-size:0.9em; font-weight:bold;">${alerts}</td>
+                            </tr>
+                        `;
+                    });
+                    tbody.innerHTML = html;
+                })
+                .catch(err => {
+                    console.error("Dashboard Error:", err);
+                    updateSpan.innerText = "Connection Lost...";
+                });
+        }, 1000);
+
+        // 2. 抓取歷史 (History) - 每 2 秒
+        syncInterval2 = setInterval(() => {
+            fetch(`${baseUrl}/api/history`)
+                .then(response => response.json())
+                .then(data => {
+                    const tbody = document.querySelector('#history-table tbody');
+                    tbody.innerHTML = '';
+                    data.forEach(log => {
+                        const row = `<tr>
+                            <td>${log.timestamp}</td>
+                            <td>#${log.slot_id}</td>
+                            <td>${log.user_name}</td>
+                            <td>${log.action}</td>
+                        </tr>`;
+                        tbody.innerHTML += row;
+                    });
+                })
+                .catch(err => console.error("History Error:", err));
+        }, 2000);
+    }
+</script>
+</body>
+</html>
